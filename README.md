@@ -172,6 +172,7 @@ OrmAI sits between your agent and your ORM. It compiles agent requests into type
 - [Policy Configuration](https://docs.neullabs.com/ormai/policies)
 - [Production Checklist](https://docs.neullabs.com/ormai/production)
 - [API Reference](https://docs.neullabs.com/ormai/api)
+- [Compliance Mapping](documentation/docs/guides/compliance.md)
 
 ---
 

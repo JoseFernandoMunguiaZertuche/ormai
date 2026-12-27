@@ -82,6 +82,7 @@ nav:
     - Custom Tools: guides/custom-tools.md
     - Code Generation: guides/code-generation.md
     - Evaluation & Testing: guides/evaluation.md
+    - Compliance Mapping: guides/compliance.md
   - Integrations:
     - MCP Server CLI: integrations/mcp-cli.md
     - FastAPI: integrations/fastapi.md
