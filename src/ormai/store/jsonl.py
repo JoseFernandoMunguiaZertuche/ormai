@@ -5,6 +5,8 @@ A simple file-based implementation for development and testing.
 """
 
 import json
+import os
+import tempfile
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -193,10 +195,28 @@ class JsonlAuditStore(AuditStore):
                 else:
                     records_to_keep.append(line)
 
-        # Rewrite file with remaining records
+        # Rewrite atomically: write a temp file in the same directory, sync it,
+        # then replace the original so a crash never truncates the audit log.
         if deleted_count > 0:
-            with open(self.path, "w") as f:
-                f.writelines(records_to_keep)
+            tmp = tempfile.NamedTemporaryFile(
+                "w",
+                dir=self.path.parent,
+                delete=False,
+                prefix=self.path.name + ".",
+                suffix=".tmp",
+            )
+            try:
+                with tmp as f:
+                    f.writelines(records_to_keep)
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(tmp.name, self.path)
+            except BaseException:
+                try:
+                    os.unlink(tmp.name)
+                except OSError:
+                    pass
+                raise
 
         return deleted_count
 

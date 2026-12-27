@@ -204,3 +204,40 @@ class TestJsonlAuditStore:
         assert result.id == "roundtrip-test"
         assert result.tenant_id == "tenant-1"
         assert result.tool_name == "query"
+
+
+@pytest.mark.asyncio
+async def test_delete_before_keeps_file_intact_on_write_failure(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from ormai.store.jsonl import JsonlAuditStore
+    from ormai.store.models import AuditRecord
+
+    store = JsonlAuditStore(tmp_path / "audit.jsonl")
+    old = AuditRecord(
+        id="old",
+        timestamp=datetime.now(timezone.utc) - timedelta(days=10),
+        tenant_id="t",
+        principal_id="u",
+        tool_name="query",
+        duration_ms=1,
+    )
+    new = AuditRecord(
+        id="new",
+        timestamp=datetime.now(timezone.utc),
+        tenant_id="t",
+        principal_id="u",
+        tool_name="query",
+        duration_ms=1,
+    )
+    await store.store(old)
+    await store.store(new)
+    original = (tmp_path / "audit.jsonl").read_text()
+
+    def boom(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("os.replace", boom)
+    with pytest.raises(OSError):
+        await store.delete_before(datetime.now(timezone.utc))
+    assert (tmp_path / "audit.jsonl").read_text() == original
