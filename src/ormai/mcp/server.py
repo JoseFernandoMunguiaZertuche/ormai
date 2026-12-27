@@ -192,7 +192,12 @@ class McpServer:
         Returns the tool result.
         """
         # Build principal from auth
-        if self.auth and context:
+        if self.auth:
+            if not context:
+                raise AuthenticationError(
+                    "An auth function is configured but no request context was passed; "
+                    "pass a context (session, request metadata) or remove the auth function."
+                )
             principal = self.auth(context)
         else:
             if self.enforce_auth:

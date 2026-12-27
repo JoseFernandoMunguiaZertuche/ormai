@@ -529,3 +529,24 @@ class TestMcpServerDefaults:
         """Test server initial state."""
         assert mcp_server.toolset is not None
         assert isinstance(mcp_server.get_tools(), list)
+
+
+class TestMcpAuthContext:
+    async def test_auth_without_context_clear_error(self, tool_registry):
+        server = McpServerFactory(
+            toolset=tool_registry,
+            auth=lambda ctx: Principal(tenant_id="t", user_id="u"),
+            enforce_auth=False,
+        ).build()
+        with pytest.raises(AuthenticationError, match="no request context"):
+            await server.call_tool("query", {"model": "User"}, context=None)
+
+    async def test_no_auth_enforce_true_old_error(self, tool_registry):
+        server = McpServerFactory(toolset=tool_registry, enforce_auth=True).build()
+        with pytest.raises(AuthenticationError, match="no auth function provided"):
+            await server.call_tool("query", {"model": "User"}, context=None)
+
+    async def test_no_auth_development_principal(self, tool_registry):
+        server = McpServerFactory(toolset=tool_registry, enforce_auth=False).build()
+        result = await server.call_tool("query", {"model": "User"}, context=None)
+        assert result is not None
