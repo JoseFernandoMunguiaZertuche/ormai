@@ -240,6 +240,52 @@ store = JsonlAuditStore(
 )
 ```
 
+For scheduled cleanup and archiving, use `RetentionPolicy` and
+`RetentionManager` from `ormai.store.retention`:
+
+```python
+from datetime import timedelta
+from ormai.store.retention import RetentionManager, RetentionPolicy
+
+policy = RetentionPolicy(
+    max_age=timedelta(days=30),
+    archive_before_delete=True,
+    archive_path="./audit-archive",
+    run_interval=timedelta(hours=6),
+)
+manager = RetentionManager(store=audit_store, policy=policy)
+
+result = await manager.run_cleanup()
+print(result.records_deleted, result.records_archived, result.success)
+
+await manager.start_scheduler()
+# ...
+await manager.stop_scheduler()
+```
+
+`RetentionPolicy` fields:
+
+| Field | Default | Meaning |
+|-------|---------|---------|
+| `max_age` | 90 days | Records older than `now - max_age` are deleted |
+| `archive_before_delete` | `False` | Write records to a JSONL archive before deleting (`archive_path` required) |
+| `archive_path` | `None` | Directory for `archive_<cutoff>.jsonl` files |
+| `run_interval` | 24 hours | Interval between scheduler runs |
+| `min_records_to_keep` | `0` | Reserved; not enforced by the current cleanup code |
+
+`RetentionPolicy.days(30)` and `RetentionPolicy.no_retention()` are shortcuts.
+
+`delete_before(cutoff)` is implemented by the SQLAlchemy, Peewee, Tortoise and
+JSONL audit stores. A store that does not implement it raises
+`NotImplementedError`: `run_cleanup()` then returns a failed
+`RetentionResult` (`error = "Store does not support retention cleanup"`)
+instead of raising.
+
+Current limitations: archiving queries at most 10,000 records per run
+(`limit=10000` in `_archive_records`), so older records beyond that are deleted
+without being archived in that pass; `min_records_to_keep` is accepted by the
+policy but not yet applied.
+
 ### Export
 
 Export audit logs for external analysis:

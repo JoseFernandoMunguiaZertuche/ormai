@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Documented audit-log retention with RetentionPolicy and RetentionManager.
 - **`ormai mcp` command** — Serve an existing database as an MCP server over stdio with no Python code: the schema is reflected with SQLAlchemy automap, tools are read-only unless `--allow-writes`, and the URL can come from `ORMAI_DATABASE_URL`. `ormai-mcp` is a shortcut. `McpServer.to_mcp_server()` takes an optional `context` passed to every tool call (#117).
 
 ### Fixed
