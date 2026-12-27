@@ -146,3 +146,39 @@ class TestRetentionManager:
 
     def test_is_running_default(self, manager):
         assert manager.is_running is False
+
+
+@pytest.mark.asyncio
+async def test_archive_pages_cover_old_records_and_unique_files(tmp_path):
+    from ormai.store.retention import RetentionManager, RetentionPolicy
+
+    store = AsyncMock()
+    store.delete_before = AsyncMock(return_value=3)
+    records = [AsyncMock() for _ in range(3)]
+    for i, record in enumerate(records):
+        record.model_dump = MagicMock(return_value={"id": str(i)})
+        record.timestamp = datetime.now(timezone.utc)
+
+    async def query(*, limit, offset=0, **kwargs):
+        return records[offset : offset + limit]
+
+    store.query = AsyncMock(side_effect=query)
+    archive_dir = tmp_path / "archive"
+    archive_dir.mkdir()
+
+    policy = RetentionPolicy(
+        max_age=timedelta(days=30),
+        archive_before_delete=True,
+        archive_path=str(archive_dir),
+    )
+    manager = RetentionManager(store=store, policy=policy, archive_page_size=2)
+    result = await manager.run_cleanup()
+
+    assert result.records_archived == 3
+    files = list(archive_dir.glob("*.jsonl"))
+    assert len(files) == 1
+    assert len(files[0].read_text().splitlines()) == 3
+
+    await manager.run_cleanup()
+    files = list(archive_dir.glob("*.jsonl"))
+    assert len(files) == 2

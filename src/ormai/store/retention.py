@@ -106,6 +106,7 @@ class RetentionManager:
         self,
         store: AuditStore,
         policy: RetentionPolicy | None = None,
+        archive_page_size: int = 10000,
     ) -> None:
         """
         Initialize the retention manager.
@@ -116,6 +117,7 @@ class RetentionManager:
         """
         self.store = store
         self.policy = policy or RetentionPolicy()
+        self.archive_page_size = archive_page_size
         self._scheduler_task: asyncio.Task[None] | None = None
         self._stop_event: asyncio.Event = asyncio.Event()
 
@@ -173,24 +175,39 @@ class RetentionManager:
         archive_path = Path(self.policy.archive_path)
         archive_path.parent.mkdir(parents=True, exist_ok=True)
 
-        # Query records to archive
-        records = await self.store.query(end_time=before, limit=10000)
-
-        if not records:
-            return 0
-
-        # Write to archive file
+        # Write to archive file. Page through every old record so nothing is
+        # deleted without being archived.
         import json
 
-        archive_file = archive_path / f"archive_{before.strftime('%Y%m%d_%H%M%S')}.jsonl"
-        with open(archive_file, "w") as f:
-            for record in records:
-                data = record.model_dump()
-                data["timestamp"] = record.timestamp.isoformat()
-                f.write(json.dumps(data, default=str) + "\n")
+        stamp = before.strftime("%Y%m%d_%H%M%S_%f")
+        counter = 0
+        archive_file = archive_path / f"archive_{stamp}.jsonl"
+        while archive_file.exists():
+            counter += 1
+            archive_file = archive_path / f"archive_{stamp}_{counter}.jsonl"
 
-        logger.info("Archived %d records to %s", len(records), archive_file)
-        return len(records)
+        archived = 0
+        offset = 0
+        with open(archive_file, "x") as f:
+            while True:
+                records = await self.store.query(
+                    end_time=before,
+                    limit=self.archive_page_size,
+                    offset=offset,
+                )
+                if not records:
+                    break
+                for record in records:
+                    data = record.model_dump()
+                    data["timestamp"] = record.timestamp.isoformat()
+                    f.write(json.dumps(data, default=str) + "\n")
+                archived += len(records)
+                offset += len(records)
+                if len(records) < self.archive_page_size:
+                    break
+
+        logger.info("Archived %d records to %s", archived, archive_file)
+        return archived
 
     async def start_scheduler(self) -> None:
         """
