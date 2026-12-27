@@ -255,3 +255,32 @@ class TestCreateClient:
             audit_store=store,
         )
         assert client._local_audit_store == store
+
+
+@pytest.mark.asyncio
+async def test_remote_audit_falls_back_to_local_store(tmp_path):
+    from datetime import datetime, timezone
+
+    from ormai.control_plane.client import ControlPlaneClient
+    from ormai.store.jsonl import JsonlAuditStore
+    from ormai.store.models import AuditRecord
+
+    store = JsonlAuditStore(tmp_path / "audit.jsonl")
+    client = ControlPlaneClient(
+        instance_id="i",
+        instance_name="n",
+        control_plane_url="http://example.invalid",
+    )
+    client.set_local_audit_store(store)
+    record = AuditRecord(
+        id="r1",
+        timestamp=datetime.now(timezone.utc),
+        tenant_id="t",
+        principal_id="u",
+        tool_name="query",
+    )
+    client._audit_buffer.append(record)
+    await client._flush_audit_buffer()
+
+    stored = await store.query(limit=10)
+    assert [r.id for r in stored] == ["r1"]

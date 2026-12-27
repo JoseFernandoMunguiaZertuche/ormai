@@ -306,12 +306,19 @@ class ControlPlaneClient:
 
         # Try to send to control plane
         if self.control_plane_url:
+            if not getattr(self, "_remote_warning_logged", False):
+                self._remote_warning_logged = True
+                logger.warning(
+                    "control_plane_url is set but remote audit sync is not implemented yet; "
+                    "audit records stay in the local store"
+                )
             try:
                 await self._send_audit_records(records)
                 return
-            except Exception:
-                # Fall back to local store
-                pass
+            except Exception as exc:
+                logger.warning(
+                    "Remote audit sync failed (%s); falling back to the local audit store", exc
+                )
 
         # Store locally if available
         if self._local_audit_store:
@@ -320,9 +327,7 @@ class ControlPlaneClient:
 
     async def _send_audit_records(self, records: list[AuditRecord]) -> None:
         """Send audit records to control plane."""
-        # In a real implementation, this would make an HTTP request
-        # to the control plane API. For now, this is a placeholder.
-        pass
+        raise NotImplementedError("remote audit transport is not implemented")
 
 
 class LocalControlPlaneClient(ControlPlaneClient):
