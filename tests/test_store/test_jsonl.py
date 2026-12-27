@@ -204,3 +204,32 @@ class TestJsonlAuditStore:
         assert result.id == "roundtrip-test"
         assert result.tenant_id == "tenant-1"
         assert result.tool_name == "query"
+
+
+@pytest.mark.asyncio
+async def test_log_sink_and_multi_store(tmp_path, caplog):
+    import logging
+
+    from ormai.core.context import Principal
+    from ormai.store.jsonl import JsonlAuditStore
+    from ormai.store.log_sink import LogAuditStore, MultiAuditStore
+    from ormai.store.models import AuditRecord
+
+    store = JsonlAuditStore(tmp_path / "audit.jsonl")
+    sink = LogAuditStore("test.siem")
+    multi = MultiAuditStore(store, sink)
+
+    record = AuditRecord(
+        id="r1",
+        timestamp=datetime.now(timezone.utc),
+        tenant_id="t",
+        principal_id="u",
+        tool_name="query",
+    )
+    with caplog.at_level(logging.INFO, logger="test.siem"):
+        await multi.store(record)
+
+    assert any("r1" in rec.getMessage() for rec in caplog.records)
+    assert await store.get("r1") is not None
+    with pytest.raises(NotImplementedError):
+        await sink.query()

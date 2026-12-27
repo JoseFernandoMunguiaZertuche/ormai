@@ -333,6 +333,24 @@ ctx = RunContext(
 
 Trace IDs appear in all audit records for correlation.
 
+
+## Shipping audit records to a SIEM
+
+`ormai.store.log_sink` provides two write-only helpers:
+
+- `LogAuditStore` emits one JSON object per audit record through a Python logger (`ormai.audit.sink` by default) so a handler can route it to stdout, syslog, Fluent Bit or Vector.
+- `MultiAuditStore(primary, *sinks)` writes to a primary `AuditStore` and any number of extra sinks; queries go to the primary.
+
+```python
+import logging
+from ormai.store.jsonl import JsonlAuditStore
+from ormai.store.log_sink import LogAuditStore, MultiAuditStore
+
+store = MultiAuditStore(JsonlAuditStore("./audit.jsonl"), LogAuditStore())
+```
+
+Point a handler at stdout (for example `logging.basicConfig(stream=sys.stdout)`) and ship the lines with your log pipeline. `LogAuditStore.query/get/count` raise `NotImplementedError` because it keeps no history.
+
 ## Next Steps
 
 - [Views](views.md) - Projection models
