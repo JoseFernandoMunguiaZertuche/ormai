@@ -5,6 +5,8 @@ A simple file-based implementation for development and testing.
 """
 
 import json
+import os
+import tempfile
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -166,6 +168,10 @@ class JsonlAuditStore(AuditStore):
         Delete records older than the specified timestamp.
 
         This rewrites the entire file, keeping only records newer than the cutoff.
+        The rewrite is atomic (temporary file + fsync + os.replace), so an
+        interrupted rewrite leaves the original log intact. Concurrent appends
+        are not locked and may be lost if they happen between the read and
+        the replace.
 
         Args:
             before: Delete records with timestamp before this datetime
@@ -193,10 +199,25 @@ class JsonlAuditStore(AuditStore):
                 else:
                     records_to_keep.append(line)
 
-        # Rewrite file with remaining records
+        # Rewrite file with remaining records atomically.
         if deleted_count > 0:
-            with open(self.path, "w") as f:
-                f.writelines(records_to_keep)
+            tmp_path: str | None = None
+            try:
+                with tempfile.NamedTemporaryFile(
+                    "w",
+                    dir=self.path.parent,
+                    delete=False,
+                    suffix=".tmp",
+                ) as tmp:
+                    tmp_path = tmp.name
+                    tmp.writelines(records_to_keep)
+                    tmp.flush()
+                    os.fsync(tmp.fileno())
+                os.replace(tmp_path, self.path)
+                tmp_path = None
+            finally:
+                if tmp_path is not None and os.path.exists(tmp_path):
+                    os.unlink(tmp_path)
 
         return deleted_count
 

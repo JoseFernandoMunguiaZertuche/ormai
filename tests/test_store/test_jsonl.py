@@ -204,3 +204,26 @@ class TestJsonlAuditStore:
         assert result.id == "roundtrip-test"
         assert result.tenant_id == "tenant-1"
         assert result.tool_name == "query"
+
+    @pytest.mark.asyncio
+    async def test_delete_before_is_atomic_on_failure(self, store, monkeypatch):
+        old = make_record(
+            id="old",
+            timestamp=datetime(2020, 1, 1, tzinfo=timezone.utc),
+        )
+        keep = make_record(id="keep", timestamp=datetime.now(timezone.utc))
+        await store.store(old)
+        await store.store(keep)
+        original = store.path.read_text()
+
+        import ormai.store.jsonl as jsonl_mod
+
+        def fail_replace(*_args, **_kwargs):
+            raise OSError("disk full")
+
+        monkeypatch.setattr(jsonl_mod.os, "replace", fail_replace)
+
+        with pytest.raises(OSError):
+            await store.delete_before(datetime.now(timezone.utc))
+
+        assert store.path.read_text() == original
