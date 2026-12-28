@@ -2,6 +2,8 @@
 
 The MCP (Model Context Protocol) module provides integration with Claude and other MCP-compatible clients.
 
+For request throttling, see the [Rate Limiting guide](../guides/rate-limiting.md).
+
 ## McpServerFactory
 
 Factory for creating MCP servers.
