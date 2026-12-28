@@ -49,6 +49,8 @@ class RateLimitConfig:
     requests_per_hour: int = 1000
     burst_limit: int = 10
     key_prefix: str = "ormai"
+    tenant_requests_per_minute: int | None = None
+    tenant_requests_per_hour: int | None = None
 
     def __post_init__(self) -> None:
         if self.requests_per_minute < 1:
@@ -57,6 +59,16 @@ class RateLimitConfig:
             raise ValueError("requests_per_hour must be >= requests_per_minute")
         if self.burst_limit < 1:
             raise ValueError("burst_limit must be at least 1")
+        if self.tenant_requests_per_minute is not None and self.tenant_requests_per_minute < 1:
+            raise ValueError("tenant_requests_per_minute must be at least 1")
+        if self.tenant_requests_per_hour is not None:
+            if self.tenant_requests_per_hour < 1:
+                raise ValueError("tenant_requests_per_hour must be at least 1")
+            if (
+                self.tenant_requests_per_minute is not None
+                and self.tenant_requests_per_hour < self.tenant_requests_per_minute
+            ):
+                raise ValueError("tenant_requests_per_hour must be >= tenant_requests_per_minute")
 
 
 class RateLimitBackend(ABC):
@@ -267,7 +279,9 @@ class RateLimiter:
         """
         Check if request is allowed under rate limits.
 
-        Checks burst, minute, and hour limits in order of strictness.
+        Checks burst, minute, hour and optional per-tenant limits. If more
+        than one limit is exceeded, the failure with the longest retry
+        delay is returned.
 
         Args:
             principal: The principal making the request
@@ -276,51 +290,56 @@ class RateLimiter:
         Returns:
             RateLimitResult indicating if request is allowed
         """
-        # Check burst limit (10 second window)
-        burst_key = self._build_key(principal, "burst")
-        burst_count = await self.backend.increment(burst_key, 10)
-        if burst_count > self.config.burst_limit:
-            return RateLimitResult(
-                allowed=False,
-                current_count=burst_count,
-                limit=self.config.burst_limit,
-                window_seconds=10,
-                retry_after=await self._retry_after(burst_key, 10),
-                key=burst_key,
+        failures: list[RateLimitResult] = []
+
+        async def check_window(key: str, window_seconds: int, limit: int) -> int:
+            count = await self.backend.increment(key, window_seconds)
+            if count > limit:
+                failures.append(
+                    RateLimitResult(
+                        allowed=False,
+                        current_count=count,
+                        limit=limit,
+                        window_seconds=window_seconds,
+                        retry_after=await self._retry_after(key, window_seconds),
+                        key=key,
+                    )
+                )
+            return count
+
+        await check_window(self._build_key(principal, "burst"), 10, self.config.burst_limit)
+        minute_count = await check_window(
+            self._build_key(principal, "minute"),
+            60,
+            self.config.requests_per_minute,
+        )
+        await check_window(
+            self._build_key(principal, "hour"),
+            3600,
+            self.config.requests_per_hour,
+        )
+        if self.config.tenant_requests_per_minute is not None:
+            await check_window(
+                self._build_tenant_key(principal, "minute"),
+                60,
+                self.config.tenant_requests_per_minute,
+            )
+        if self.config.tenant_requests_per_hour is not None:
+            await check_window(
+                self._build_tenant_key(principal, "hour"),
+                3600,
+                self.config.tenant_requests_per_hour,
             )
 
-        # Check minute limit
-        minute_key = self._build_key(principal, "minute")
-        minute_count = await self.backend.increment(minute_key, 60)
-        if minute_count > self.config.requests_per_minute:
-            return RateLimitResult(
-                allowed=False,
-                current_count=minute_count,
-                limit=self.config.requests_per_minute,
-                window_seconds=60,
-                retry_after=await self._retry_after(minute_key, 60),
-                key=minute_key,
-            )
-
-        # Check hour limit
-        hour_key = self._build_key(principal, "hour")
-        hour_count = await self.backend.increment(hour_key, 3600)
-        if hour_count > self.config.requests_per_hour:
-            return RateLimitResult(
-                allowed=False,
-                current_count=hour_count,
-                limit=self.config.requests_per_hour,
-                window_seconds=3600,
-                retry_after=await self._retry_after(hour_key, 3600),
-                key=hour_key,
-            )
+        if failures:
+            return max(failures, key=lambda failure: failure.retry_after)
 
         return RateLimitResult(
             allowed=True,
             current_count=minute_count,
             limit=self.config.requests_per_minute,
             window_seconds=60,
-            key=minute_key,
+            key=self._build_key(principal, "minute"),
         )
 
     async def check_and_raise(

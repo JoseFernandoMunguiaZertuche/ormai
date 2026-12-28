@@ -317,3 +317,52 @@ class TestRetryAfter:
         assert await backend.ttl("k") == pytest.approx(40.0)
         clock.now += 100.0
         assert await backend.ttl("k") == 0.0
+
+
+class TestTenantRateLimits:
+    @pytest.mark.asyncio
+    async def test_users_share_tenant_budget(self):
+        config = RateLimitConfig(
+            requests_per_minute=100,
+            requests_per_hour=1000,
+            burst_limit=100,
+            tenant_requests_per_minute=2,
+        )
+        limiter = RateLimiter(config=config, backend=InMemoryBackend())
+
+        user1 = Principal(tenant_id="t1", user_id="u1")
+        user2 = Principal(tenant_id="t1", user_id="u2")
+
+        assert (await limiter.check(user1)).allowed is True
+        assert (await limiter.check(user2)).allowed is True
+        result = await limiter.check(user1)
+        assert result.allowed is False
+        assert result.limit == 2
+        assert result.window_seconds == 60
+
+    @pytest.mark.asyncio
+    async def test_other_tenants_are_not_affected(self):
+        config = RateLimitConfig(
+            requests_per_minute=100,
+            requests_per_hour=1000,
+            burst_limit=100,
+            tenant_requests_per_minute=1,
+        )
+        limiter = RateLimiter(config=config, backend=InMemoryBackend())
+
+        a = Principal(tenant_id="t1", user_id="u1")
+        b = Principal(tenant_id="t2", user_id="u2")
+
+        assert (await limiter.check(a)).allowed is True
+        assert (await limiter.check(b)).allowed is True
+        assert (await limiter.check(a)).allowed is False
+
+    @pytest.mark.asyncio
+    async def test_tenant_limits_default_off(self):
+        limiter = RateLimiter(
+            config=RateLimitConfig(requests_per_minute=100, burst_limit=100),
+            backend=InMemoryBackend(),
+        )
+        user = Principal(tenant_id="t1", user_id="u1")
+        for _ in range(5):
+            assert (await limiter.check(user)).allowed is True
