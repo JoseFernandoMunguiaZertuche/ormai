@@ -255,3 +255,20 @@ class TestCreateClient:
             audit_store=store,
         )
         assert client._local_audit_store == store
+
+    @pytest.mark.asyncio
+    async def test_control_plane_url_falls_back_to_local_audit_store(self, tmp_path) -> None:
+        store = JsonlAuditStore(str(tmp_path / "audit.jsonl"))
+        client = ControlPlaneClient(
+            instance_id="test-instance",
+            instance_name="Test Instance",
+            control_plane_url="http://example.invalid",
+        )
+        client.set_local_audit_store(store)
+        record = make_record()
+        await client.record_tool_call(record)
+        await client._flush_audit_buffer()
+
+        stored = await store.get(record.id)
+        assert stored is not None
+        assert stored.id == record.id

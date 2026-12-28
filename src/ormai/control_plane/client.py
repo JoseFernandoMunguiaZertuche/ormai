@@ -91,6 +91,7 @@ class ControlPlaneClient:
         # Callbacks
         self._on_policy_update: Callable[[Policy, str], Awaitable[None]] | None = None
         self._local_audit_store: AuditStore | None = None
+        self._remote_sync_warned = False
 
         # Background tasks
         self._sync_task: asyncio.Task | None = None
@@ -309,9 +310,11 @@ class ControlPlaneClient:
             try:
                 await self._send_audit_records(records)
                 return
-            except Exception:
-                # Fall back to local store
-                pass
+            except Exception as e:
+                logger.warning(
+                    "Control plane audit sync failed; falling back to local store: %s",
+                    e,
+                )
 
         # Store locally if available
         if self._local_audit_store:
@@ -320,9 +323,13 @@ class ControlPlaneClient:
 
     async def _send_audit_records(self, records: list[AuditRecord]) -> None:
         """Send audit records to control plane."""
-        # In a real implementation, this would make an HTTP request
-        # to the control plane API. For now, this is a placeholder.
-        pass
+        if not self._remote_sync_warned:
+            self._remote_sync_warned = True
+            logger.warning(
+                "Control plane remote audit sync is not implemented yet; "
+                "audit records will be stored locally."
+            )
+        raise NotImplementedError("remote audit transport is not implemented")
 
 
 class LocalControlPlaneClient(ControlPlaneClient):
