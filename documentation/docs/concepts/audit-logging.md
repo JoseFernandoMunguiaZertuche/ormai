@@ -120,6 +120,69 @@ class MyAuditStore(AuditStore):
         ...
 ```
 
+## Retention
+
+Old audit records can be pruned with `RetentionManager` and a
+`RetentionPolicy`.
+
+### Configuring a Policy
+
+```python
+from datetime import timedelta
+from pathlib import Path
+
+from ormai.store.retention import RetentionManager, RetentionPolicy
+
+policy = RetentionPolicy(
+    max_age=timedelta(days=90),          # delete records older than this
+    archive_before_delete=True,          # write an archive before deleting
+    archive_path=Path("/var/ormai/archive"),
+    run_interval=timedelta(hours=24),    # scheduler interval
+)
+```
+
+`archive_path` is required when `archive_before_delete=True`. Use
+`RetentionPolicy.days(90)` as a shortcut, or `RetentionPolicy.no_retention()`
+to keep everything.
+
+### Running Cleanup Once
+
+```python
+from ormai.store.jsonl import JsonlAuditStore
+
+store = JsonlAuditStore("/var/ormai/audit.jsonl")
+manager = RetentionManager(store=store, policy=policy)
+
+result = await manager.run_cleanup()
+print(result.records_deleted, result.records_archived, result.cutoff_time)
+```
+
+`run_cleanup()` returns a `RetentionResult` with `records_deleted`,
+`records_archived`, `cutoff_time`, `duration_ms` and `error`. If the store's
+`delete_before` raises `NotImplementedError`, the result has
+`success == False` and an error saying the store does not support retention
+cleanup. The built-in SQLAlchemy, Django, Peewee, Tortoise and JSONL stores
+implement `delete_before`; a custom store must override it to support deletion.
+
+### Running the Scheduler
+
+```python
+await manager.start_scheduler()
+# ... run the application ...
+await manager.stop_scheduler()
+```
+
+The scheduler runs `run_cleanup()` every `policy.run_interval`. Check
+`manager.is_running` to see whether it is active.
+
+### Archiving
+
+When `archive_before_delete` is enabled, records older than the cutoff are
+written to JSONL files under `archive_path` before they are deleted, and the
+number of archived records is reported in `RetentionResult.records_archived`.
+Archive files are named from the cutoff timestamp; see issue #154 for the
+archive page-size fix.
+
 ## Audit Middleware
 
 The `AuditMiddleware` automatically logs all tool calls:
