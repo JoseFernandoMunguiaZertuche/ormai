@@ -361,6 +361,50 @@ class TestMcpServerAuthentication:
 
         assert server.auth is custom_auth
 
+    @pytest.mark.asyncio
+    async def test_auth_function_without_context_raises_clear_error(self, tool_registry):
+        """An auth function with no context must report that clearly."""
+        def custom_auth(_ctx):
+            return Principal(tenant_id="custom", user_id="u1")
+
+        server = McpServerFactory(
+            toolset=tool_registry,
+            auth=custom_auth,
+            enforce_auth=False,
+        ).build()
+
+        with pytest.raises(AuthenticationError) as exc_info:
+            await server.call_tool("query", {"model": "User"}, context=None)
+
+        assert "no request context" in str(exc_info.value).lower()
+
+    @pytest.mark.asyncio
+    async def test_auth_function_called_with_context(self, tool_registry, context, sample_principal):
+        """The auth function receives the supplied context."""
+        seen = []
+
+        def custom_auth(ctx):
+            seen.append(ctx)
+            return sample_principal
+
+        server = McpServerFactory(
+            toolset=tool_registry,
+            auth=custom_auth,
+            enforce_auth=True,
+        ).build()
+
+        result = await server.call_tool("query", {"model": "User"}, context=context)
+        assert result is not None
+        assert seen == [context]
+
+    @pytest.mark.asyncio
+    async def test_no_auth_function_enforce_auth_keeps_old_error(self, tool_registry, context):
+        """Without an auth function the original error is preserved."""
+        server = McpServerFactory(toolset=tool_registry, enforce_auth=True).build()
+
+        with pytest.raises(AuthenticationError, match="no auth function provided"):
+            await server.call_tool("query", {"model": "User"}, context=context)
+
 
 class TestMcpServerToolRegistration:
     """Tests for tool registration in MCP server."""
