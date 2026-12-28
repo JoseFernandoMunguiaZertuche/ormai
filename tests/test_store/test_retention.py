@@ -146,3 +146,96 @@ class TestRetentionManager:
 
     def test_is_running_default(self, manager):
         assert manager.is_running is False
+
+    @pytest.mark.asyncio
+    async def test_archive_pages_cover_all_records_before_delete(self, tmp_path):
+        from ormai.store.jsonl import JsonlAuditStore
+        from ormai.store.models import AuditRecord
+
+        store = JsonlAuditStore(tmp_path / "audit.jsonl")
+        old_time = datetime(2020, 1, 1, tzinfo=timezone.utc)
+        for i in range(5):
+            await store.store(
+                AuditRecord(
+                    id=f"old-{i}",
+                    tenant_id="t",
+                    principal_id="p",
+                    tool_name="query",
+                    timestamp=old_time,
+                )
+            )
+        new_time = datetime.now(timezone.utc)
+        await store.store(
+            AuditRecord(
+                id="new",
+                tenant_id="t",
+                principal_id="p",
+                tool_name="query",
+                timestamp=new_time,
+            )
+        )
+
+        archive_dir = tmp_path / "archive"
+        manager = RetentionManager(
+            store=store,
+            policy=RetentionPolicy(
+                max_age=timedelta(days=30),
+                archive_before_delete=True,
+                archive_path=archive_dir,
+            ),
+            archive_page_size=2,
+        )
+        result = await manager.run_cleanup()
+
+        assert result.success is True
+        assert result.records_archived == 5
+        assert result.records_deleted == 5
+        archive_files = list(archive_dir.glob("*.jsonl"))
+        assert len(archive_files) == 1
+        contents = archive_files[0].read_text()
+        for i in range(5):
+            assert f"old-{i}" in contents
+        assert await store.get("new") is not None
+
+    @pytest.mark.asyncio
+    async def test_two_cleanups_same_second_write_distinct_archives(
+        self, tmp_path, monkeypatch
+    ):
+        from ormai.store.jsonl import JsonlAuditStore
+        from ormai.store.models import AuditRecord
+        import ormai.store.retention as retention_mod
+
+        fixed_now = datetime(2030, 6, 1, 12, 0, 0, tzinfo=timezone.utc)
+
+        class FixedDatetime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return fixed_now
+
+        monkeypatch.setattr(retention_mod, "datetime", FixedDatetime)
+
+        store = JsonlAuditStore(tmp_path / "audit.jsonl")
+        archive_dir = tmp_path / "archive"
+        manager = RetentionManager(
+            store=store,
+            policy=RetentionPolicy(
+                max_age=timedelta(days=30),
+                archive_before_delete=True,
+                archive_path=archive_dir,
+            ),
+        )
+        old_time = datetime(2020, 1, 1, tzinfo=timezone.utc)
+        for name in ("one", "two"):
+            await store.store(
+                AuditRecord(
+                    id=name,
+                    tenant_id="t",
+                    principal_id="p",
+                    tool_name="query",
+                    timestamp=old_time,
+                )
+            )
+            result = await manager.run_cleanup()
+            assert result.success is True
+
+        assert len(list(archive_dir.glob("*.jsonl"))) == 2

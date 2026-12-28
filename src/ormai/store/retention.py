@@ -106,6 +106,7 @@ class RetentionManager:
         self,
         store: AuditStore,
         policy: RetentionPolicy | None = None,
+        archive_page_size: int = 10000,
     ) -> None:
         """
         Initialize the retention manager.
@@ -116,6 +117,7 @@ class RetentionManager:
         """
         self.store = store
         self.policy = policy or RetentionPolicy()
+        self.archive_page_size = max(1, archive_page_size)
         self._scheduler_task: asyncio.Task[None] | None = None
         self._stop_event: asyncio.Event = asyncio.Event()
 
@@ -171,19 +173,38 @@ class RetentionManager:
             return 0
 
         archive_path = Path(self.policy.archive_path)
-        archive_path.parent.mkdir(parents=True, exist_ok=True)
+        archive_path.mkdir(parents=True, exist_ok=True)
 
-        # Query records to archive
-        records = await self.store.query(end_time=before, limit=10000)
+        # Query every page of records older than the cutoff.
+        records: list[Any] = []
+        offset = 0
+        while True:
+            page = await self.store.query(
+                end_time=before,
+                limit=self.archive_page_size,
+                offset=offset,
+            )
+            if not page:
+                break
+            records.extend(page)
+            if len(page) < self.archive_page_size:
+                break
+            offset += len(page)
 
         if not records:
             return 0
 
-        # Write to archive file
+        # Write to a unique archive file (names include microseconds and a
+        # counter so two runs in the same instant never overwrite each other).
         import json
 
-        archive_file = archive_path / f"archive_{before.strftime('%Y%m%d_%H%M%S')}.jsonl"
-        with open(archive_file, "w") as f:
+        base = f"archive_{before.strftime('%Y%m%d_%H%M%S_%f')}"
+        archive_file = archive_path / f"{base}.jsonl"
+        counter = 1
+        while archive_file.exists():
+            archive_file = archive_path / f"{base}_{counter}.jsonl"
+            counter += 1
+        with open(archive_file, "x") as f:
             for record in records:
                 data = record.model_dump()
                 data["timestamp"] = record.timestamp.isoformat()
